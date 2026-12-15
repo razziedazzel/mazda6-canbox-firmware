@@ -40,8 +40,8 @@ _Min_Stack_Size = 0x800; /* required amount of stack */
 /* Specify the memory areas */
 MEMORY
 {
-FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 62K  /* 0x0800F800 = settings page (board.c) */  /* N32G432, DBG_ID 0x31244317 */
-RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 32K
+FLASH (rx)      : ORIGIN = 0x8002000, LENGTH = 52K  /* app: after the 8 KB bootloader, below the app record 0x0800F000 + settings 0x0800F800 (src/boot/bootctl.h) */
+RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 0x7FF0  /* top 16 bytes = boot_shared_t */
 }
 
 /* Define output sections */

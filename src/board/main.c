@@ -1,5 +1,6 @@
 #include "app.h"
 #include "board.h"
+#include "bootctl.h"
 #include "hal.h"
 #include "n32g43x.h"
 
@@ -15,11 +16,12 @@ int main(void)
 
     /* volume_repeat 1 (owner, 2026-12-13): a held Vol key repeats, faster the longer it is held.
      * The radio itself does not repeat held keys (a 0.75 s hold gave one step on 2026-11-18). */
-    const app_config_t cfg = {.tpms_enabled = 1, .volume_repeat = 1};
+    const app_config_t cfg = {.tpms_enabled = 1, .volume_repeat = 1, .has_bootloader = (uint8_t)board_has_bootloader()};
     app_init(&g_app, &cfg, hal_ms());
     board_watchdog_init();
 
     uint32_t next_adc = 0;
+    int confirmed = 0;
     for (;;) {
         uint32_t now = hal_ms();
         uint8_t b;
@@ -34,6 +36,10 @@ int main(void)
             app_on_swc_adc(&g_app, board_adc_read(), now);
         }
         app_tick(&g_app, now);
+        if (!confirmed && now >= BOOT_CONFIRM_MS) { /* ran fine this long: not a crash loop */
+            board_boot_confirm();
+            confirmed = 1;
+        }
         board_watchdog_kick();
         __WFI(); /* SysTick (1 ms) or the UART wakes us */
     }

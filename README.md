@@ -14,6 +14,11 @@ does everything stock did, byte for byte where the car can tell, plus:
 - **engine RPM, coolant, reverse and tire pressures + temperatures** reported to the radio (the box polls
   the instrument cluster's TPMS over the low-speed CAN bus)
 - **temporary text on the little center display** (e.g. `VOL 18`) that gives the display back by itself
+- **`VOL ▲` / `VOL ▼` drawn by the box itself** the instant you press the wheel key (no radio round trip)
+- **MODE tap / MODE hold** are different too (hold = cancel / go home, whatever the radio wants)
+- the display's **audio icons** (♫, ☎, ST, RPT, RDM, CAT, DISC IN, …) can be switched from the radio; the
+  bit map is in [PROTOCOL.md](docs/PROTOCOL.md)
+- no more half-old/half-new text when the display changes (both CAN halves come from one snapshot)
 - a **welcome message** at power-on (on/off/your own text, set from the radio)
 - all 12 characters of the center display (stock radios only ever got 11 on screen)
 
@@ -27,12 +32,14 @@ Tested in a 2010 Mazda 6, US market, 2.5 L, with an RK3326 Android 8.1 head unit
 ## Quick start
 ```
 make test                               # PC unit tests of the firmware logic
-make                                    # -> build/canbox.bin (~8.6 KB)
+make                                    # -> build/canbox-full.bin (bootloader + app)
 tools/flash.sh info                     # read-only: is it the same chip?
 tools/flash.sh backup ~/canbox-backup   # back up YOUR box first (works despite the read lock)
 tools/flash.sh unlock                   # one-way: removes read protection, erases the chip; power-cycle
-tools/flash.sh write build/canbox.bin   # flash
+tools/flash.sh write build/canbox-full.bin   # flash (once)
+tools/bench-ota.sh                      # rehearse an over-the-air update before the Pico comes off
 ```
+After that, updates go over the radio's serial link (`build/canbox.bin`, see docs/FLASHING.md §6).
 Undo at any time: `tools/flash.sh write stock-backup/rz-mzd05-V0113-full-flash-128k.bin`.
 
 ## The interesting findings

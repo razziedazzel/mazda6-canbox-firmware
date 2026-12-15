@@ -63,6 +63,8 @@ static uint8_t settings_store[256];
 static int settings_writes;
 void hal_settings_load(void *buf, uint16_t n) { memcpy(buf, settings_store, n); }
 void hal_settings_save(const void *buf, uint16_t n) { memcpy(settings_store, buf, n); settings_writes++; }
+static int boot_requests;
+void hal_enter_bootloader(void) { boot_requests++; }
 static void reset_io(void) { can_n = uart_n = 0; }
 
 static void run_until(app_t *a, uint32_t t)
@@ -144,6 +146,8 @@ static void test_frames(void)
     mz_build_disp(t, l, r);
     CHECK(hexeq(l, 8, "C052616973652054")); /* captured */
     CHECK(hexeq(r, 8, "8765636820202020"));
+    mz_set_text(t, (const uint8_t *)"\x1c 200 FT\x01\x1e", 10);   /* arrows kept, other control bytes -> space */
+    CHECK(t[0] == 0x1C && t[1] == ' ' && t[8] == ' ' && t[9] == 0x1E && t[10] == ' ');
     mz_set_text(t, (const uint8_t *)"", 0);
     mz_build_disp(t, l, r);
     CHECK(hexeq(l, 8, "C020202020202020") && hexeq(r, 8, "8720202020202020"));
@@ -371,6 +375,64 @@ static void hold_adc(app_t *a, uint16_t count, uint32_t ms)
     }
 }
 
+/* v0.9: the box draws "VOL ▲/▼" itself on the wheel key; off by command 04 (stored), status flag 0x40 */
+static void test_v09(void)
+{
+    const app_config_t cfg = {.tpms_enabled = 0, .volume_repeat = 1};
+    now_ms = 300000;
+    app_init(&g_app, &cfg, now_ms);
+    hold_adc(&g_app, 3420, 3500);
+    feed_frame(&g_app, 0x07, (const uint8_t *)"Song title  ", 12);
+    hold_adc(&g_app, 3420, 300);
+    reset_io();
+    uint32_t t0 = now_ms;
+    hold_adc(&g_app, 532, 200);                 /* Vol+ */
+    const char up[12] = {' ', ' ', ' ', 'V', 'O', 'L', ' ', 0x1E, ' ', ' ', ' ', ' '};
+    uint8_t l[8], r[8];
+    mz_build_disp(up, l, r);
+    int first = -1;
+    for (int i = 0; i < can_n; i++) if (can_out[i].id == 0x290 && memcmp(can_out[i].d, l, 8) == 0) { first = i; break; }
+    CHECK(first >= 0 && can_out[first].t - t0 <= 80);   /* debounce + next burst */
+    CHECK(uart_count("FC0412142A") >= 1);              /* the radio still gets the key (it changes the volume) */
+    hold_adc(&g_app, 3420, 2300);                       /* released: arrow gone after 2 s, song back */
+    CHECK(g_app.ovl_until == 0);
+    /* status flag 0x40 on by default */
+    CHECK((g_app.set.vol_arrows_off == 0));
+    /* turn off: no overlay on Vol+ */
+    uint8_t off[2] = {0x04, 0};
+    feed_frame(&g_app, 0x31, off, 2);
+    CHECK(g_app.set.vol_arrows_off == 1);
+    hold_adc(&g_app, 532, 200);
+    CHECK(g_app.ovl_until == 0);
+    hold_adc(&g_app, 3420, 200);
+    uint8_t on[2] = {0x04, 1};
+    feed_frame(&g_app, 0x31, on, 2);
+    CHECK(g_app.set.vol_arrows_off == 0);
+
+    /* v0.10: MODE tap = key on release; MODE hold = report 05 02, no key */
+    reset_io();
+    hold_adc(&g_app, 2094, 200);
+    CHECK(uart_count("FC04121127") == 0);               /* undecided while down */
+    hold_adc(&g_app, 3420, 100);
+    CHECK(uart_count("FC04121127") == 1 && uart_count("FC04120016") == 1);
+    reset_io();
+    hold_adc(&g_app, 2094, 1200);
+    hold_adc(&g_app, 3420, 100);
+    CHECK(uart_count("FC04121127") == 0 && uart_count("FC0931050200000000") == 1);
+
+    /* v0.11: bit override on 0x292 byte 3 bit 0, then cleared */
+    uint8_t o[5] = {0x05, 2, 3, 0x01, 0x01};
+    feed_frame(&g_app, 0x31, o, 5);
+    reset_io();
+    hold_adc(&g_app, 3420, 250);
+    { int ok = 0; for (int i = 0; i < can_n; i++) if (can_out[i].id == 0x292) ok = hexeq(can_out[i].d, 8, "0000000120000000"); CHECK(ok); }
+    uint8_t clr[1] = {0x05};
+    feed_frame(&g_app, 0x31, clr, 1);
+    reset_io();
+    hold_adc(&g_app, 3420, 250);
+    { int ok = 0; for (int i = 0; i < can_n; i++) if (can_out[i].id == 0x292) ok = hexeq(can_out[i].d, 8, "0000000020000000"); CHECK(ok); }
+}
+
 static void test_v04(void)
 {
     const app_config_t cfg = {.tpms_enabled = 0, .volume_repeat = 1};
@@ -389,7 +451,7 @@ static void test_v04(void)
     mz_build_disp("Volume 15   ", l, r);
     { int ok = 0; for (int i = 0; i < can_n; i++) if (can_out[i].id == 0x290 && can_out[i].t > now_ms - 150) ok = memcmp(can_out[i].d, l, 8) == 0; CHECK(ok); }
     feed_frame(&g_app, 0x07, (const uint8_t *)"Turn right  ", 12);
-    run_until(&g_app, now_ms + 1600); /* 2 s overlay over */
+    run_until(&g_app, now_ms + 1800); /* 2 s overlay over (v0.8 bursts at once on a change: look after it) */
     reset_io();
     run_until(&g_app, now_ms + 200);
     mz_build_disp("Turn right  ", l, r);
@@ -401,6 +463,26 @@ static void test_v04(void)
         if (can_out[i].id == 0x290 && memcmp(can_out[i].d, vl, 8) == 0) vol++;
     }
     CHECK(base >= 1 && vol == 0);
+    /* v0.8: a text change goes out at once (not up to 100 ms later), and 0x290/0x291 of one burst carry the same text */
+    run_until(&g_app, now_ms + 70);           /* somewhere between bursts */
+    reset_io();
+    uint32_t t_change = now_ms;
+    feed_frame(&g_app, 0x07, (const uint8_t *)"ABCDEFGHIJKL", 12);
+    run_until(&g_app, now_ms + 300);
+    {
+        uint8_t nl[8], nr[8];
+        mz_build_disp("ABCDEFGHIJKL", nl, nr);
+        int first = -1;
+        for (int i = 0; i < can_n; i++) if (can_out[i].id == 0x290 && memcmp(can_out[i].d, nl, 8) == 0) { first = i; break; }
+        if (first >= 0) printf("  first new 0x290 %u ms after the change\n", (unsigned)(can_out[first].t - t_change));
+        CHECK(first >= 0 && can_out[first].t - t_change <= 45);   /* was up to 100 ms */
+        int pair_ok = 1;   /* every new-text 0x291 follows a new-text 0x290 */
+        for (int i = 0; i < can_n; i++) if (can_out[i].id == 0x291 && memcmp(can_out[i].d, nr, 8) == 0) {
+            int j = i - 1; while (j >= 0 && can_out[j].id != 0x290) j--;
+            if (j < 0 || memcmp(can_out[j].d, nl, 8) != 0) pair_ok = 0;
+        }
+        CHECK(pair_ok);
+    }
     /* DUR 0 removes an overlay at once */
     feed_frame(&g_app, 0x31, ov, 14);
     uint8_t off[2] = {0x01, 0};
@@ -454,16 +536,43 @@ static void test_v04(void)
     memset(settings_store, 0xFF, sizeof settings_store); /* back to erased for the other tests */
 }
 
+static void test_v06(void)
+{
+    const uint8_t boot[5] = {0x0F, 'B', 'O', 'O', 'T'}, bad[5] = {0x0F, 'B', 'O', 'O', 'X'};
+    app_config_t cfg = {.tpms_enabled = 0, .volume_repeat = 1, .has_bootloader = 0};
+    now_ms = 200000;
+    app_init(&g_app, &cfg, now_ms);
+    boot_requests = 0;
+    feed_frame(&g_app, 0x31, boot, 5); /* no bootloader under us (old SWD layout): ignore */
+    CHECK(boot_requests == 0);
+    cfg.has_bootloader = 1;
+    app_init(&g_app, &cfg, now_ms);
+    feed_frame(&g_app, 0x31, bad, 5);
+    CHECK(boot_requests == 0);
+    feed_frame(&g_app, 0x31, boot, 5);
+    CHECK(boot_requests == 1);
+    /* the FD 08 frame fits the parser; status reports fw 0.6 + flag 0x20 */
+    reset_io();
+    run_until(&g_app, now_ms + APP_STATUS_RPT_MS + 10);
+    int ok = 0;
+    for (int i = 0; i + 10 <= uart_n; i++)
+        if (uart_out[i] == 0xFC && uart_out[i + 1] == 0x09 && uart_out[i + 3] == 0x04)
+            ok = uart_out[i + 4] == FW_MAJOR && uart_out[i + 5] == FW_MINOR && (uart_out[i + 6] & 0x20);
+    CHECK(ok);
+}
+
 int main(void)
 {
     memset(settings_store, 0xFF, sizeof settings_store); /* erased flash */
     test_v04();
+    test_v09();
     test_raise();
     test_frames();
     test_swc_windows();
     test_swc_debounce();
     test_tpms();
     test_app();
+    test_v06();
     printf("%d/%d checks passed\n", checks - fails, checks);
     return fails ? 1 : 0;
 }

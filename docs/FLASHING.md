@@ -44,18 +44,51 @@ Then **power-cycle the box**. On power-up the chip sees RDP off and mass-erases 
 `tools/flash.sh info` now shows `RDP1 off`, and flash reads as `0xFF`.
 **Never touch `0x1FFFF810` (RDP level 2):** writing `0x33` there kills the debug port permanently.
 
-## 4. Flash
+## 4. Flash (once, over SWD)
 ```
-make                                   # -> build/canbox.bin
-tools/flash.sh write build/canbox.bin
+make                                        # -> build/canbox-full.bin = bootloader + app + app record
+tools/flash.sh write build/canbox-full.bin
 ```
-About 3 seconds. Our firmware never sets read protection, so you can always reflash over SWD.
+Our firmware never sets read protection, so you can always reflash over SWD.
+Since v0.6 the image carries **our own bootloader** (8 KB at `0x08000000`), and every later update goes
+over the radio's serial link ([section 6](#6-updates-over-the-air-v06)). `flash.sh` refuses the app-only
+`build/canbox.bin` (linked at `0x08002000`) so it can't be written to the wrong place.
+
+Before taking the Pico off, rehearse an over-the-air update on the bench:
+```
+tools/bench-ota.sh
+```
+It injects the bytes into the firmware's UART receive ring over SWD (no serial wiring), so the chip
+runs exactly the code path the radio will use: app → bootloader → pages → record → reset → new app,
+then an interrupted update (bootloader must stay), then the recovery.
 
 ## 5. Restore stock (any time)
 ```
 tools/flash.sh write stock-backup/rz-mzd05-V0113-full-flash-128k.bin
 ```
 Writes bootloader + application. Then power-cycle. (Stock will run unlocked, which is fine.)
+
+## 6. Updates over the air (v0.6+)
+Flash layout: bootloader `0x08000000` (8 KB, only ever written over SWD), app `0x08002000` (≤ 52 KB),
+app record `0x0800F000` (length + CRC-32, written last), settings `0x0800F800`.
+
+At power-on the bootloader starts the app in ~35 ms unless one of these holds, in which case it stays
+and waits for an update on the UART:
+- the app asked for it (radio sent `FD 08 31 0F 'BOOT'`);
+- there is no valid app (no record, or the CRC-32 doesn't match: e.g. power lost mid-update);
+- the app started 3 times without running 10 s (crash / watchdog loop);
+- **MODE is held on the steering wheel for 1.5 s while the box powers up** (escape hatch if an app
+  runs but misbehaves).
+
+The update protocol is in [PROTOCOL.md](PROTOCOL.md#firmware-update-v06). Updaters:
+- on the radio: the **Car app** (Box tab, or `am broadcast -a com.mazda.car.BOX_UPDATE`), file
+  `/sdcard/canbox/canbox.bin`;
+- from a PC: `tools/ota.py --swd update build/canbox.bin` (Pico) or `--serial /dev/ttyUSB0` (USB-UART
+  on the radio wires).
+
+An app update takes ~10 s. If it stops half-way, nothing is lost: the bootloader keeps waiting and the
+same update can be run again. The bootloader refuses to erase anything outside the app area and the
+record, so it can never overwrite itself or the settings.
 
 ## Lessons that cost time
 - **Flash erase/program needs the HSI oscillator running.** After reset the chip runs on MSI with

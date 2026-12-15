@@ -22,4 +22,8 @@ void hal_uart_send(const uint8_t *d, uint8_t n);
 void hal_settings_load(void *buf, uint16_t n);
 void hal_settings_save(const void *buf, uint16_t n);
 
+/* Reboot into the bootloader and stay there for an update over the UART (src/boot/blcore.h).
+ * Does not return on the box. */
+void hal_enter_bootloader(void);
+
 #endif

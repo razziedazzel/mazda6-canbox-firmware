@@ -34,4 +34,7 @@ uint16_t board_adc_read(void);      /* lower of the two ladder inputs (PA3 ch4, 
 void board_watchdog_init(void);
 void board_watchdog_kick(void);
 
+int board_has_bootloader(void);     /* 1 = running at 0x08002000 behind our bootloader */
+void board_boot_confirm(void);      /* tell the bootloader this app start went fine */
+
 #endif

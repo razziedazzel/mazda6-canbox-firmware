@@ -34,7 +34,9 @@ void mz_set_text(char text[MZ_TEXT_LEN], const uint8_t *src, uint8_t n)
 {
     for (int i = 0; i < MZ_TEXT_LEN; i++) {
         uint8_t c = (i < n) ? src[i] : ' ';
-        text[i] = (char)(c < 0x20 ? ' ' : c);
+        /* 0x1C-0x1F are the display's arrow glyphs (-> <- up down, one cell each): keep them. Other control
+         * bytes become spaces. (v0.4 turned the arrows into spaces: nav turns showed a blank arrow cell.) */
+        text[i] = (char)((c < 0x20 && (c < 0x1C)) ? ' ' : c);
     }
 }
 

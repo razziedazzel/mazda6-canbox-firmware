@@ -192,7 +192,10 @@
 #endif
 
 /* #define VECT_TAB_SRAM */
-#define VECT_TAB_OFFSET 0x0 /*!< Vector Table base offset field. This value must be a multiple of 0x200. */
+#ifndef VECT_TAB_OFFSET /* canbox: the app passes -DVECT_TAB_OFFSET=0x2000 (bootloader at 0x08000000) */
+#define VECT_TAB_OFFSET 0x0
+#endif
+/* Vector Table base offset: a multiple of 0x200. */
 
 /*******************************************************************************
  *  Clock Definitions

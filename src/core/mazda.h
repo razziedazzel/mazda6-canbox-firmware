@@ -10,6 +10,14 @@
  *                                    HOUR b7|=10, MINUTE b7|=08
  *   Without these frames the center display freezes (clock stops updating).
  *
+ *   0x28F also carries the AUDIO ICONS (found 2026-12-14 with the icon scan, owner reading the display):
+ *     b0: 01 AF, 02 RDM, 04 RPT, 10 ST, 40 DISC IN        (b0 80 = the idle bit the box always sends)
+ *     b1: 10 AUTO-M, 20 TP, 40 TA, 80 PTY
+ *     b3: 20 a small ':' mark between text cells
+ *     b4: 01 telephone, 02 = DISPLAY TEST (every segment lit, text blanked: never set it)   (b4 10 = CLOCK button)
+ *     b7: 20 CAT, 40 music note                           (b7 04/08/10 = CLOCK/MINUTE/HOUR buttons)
+ *   Other scanned bits of 0x28F/0x290/0x291/0x292 showed nothing.
+ *
  * What we read:
  *   0x423  b2-3 BE16 = RPM x 4 (rpm = raw * 0.25), b4 = coolant + 40 (degC), b0 = speed echo
  *   0x39E  b2 bit7 = reverse (can1 copy of the BCM frame; layout differs from can0)
@@ -40,8 +48,8 @@ void mz_build_disp(const char text[MZ_TEXT_LEN], uint8_t left[8], uint8_t right[
 void mz_build_292(uint8_t d[8]);
 void mz_build_buttons(uint8_t radio_btn_bits, uint8_t d[8]);
 
-/* Copy radio text into a display buffer: exactly 12 chars, control bytes become spaces.
- * Bytes >= 0x20 are kept as-is (the display also shows a degree sign and four arrows). */
+/* Copy radio text into a display buffer: exactly 12 chars, control bytes below 0x1C become spaces.
+ * Arrows 0x1C-0x1F and bytes >= 0x20 are kept as-is (the display also shows a degree sign and four arrows). */
 void mz_set_text(char text[MZ_TEXT_LEN], const uint8_t *src, uint8_t n);
 
 typedef struct {

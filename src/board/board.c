@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "bootctl.h"
 #include "hal.h"
 #include "n32g43x.h"
 
@@ -249,7 +250,7 @@ uint16_t board_adc_read(void)
 /* ---------- settings: one 2 KB page at the end of the first 64 KB (safe on 64 KB parts too).
  * The linker keeps code below it; flash.sh only erases the pages an image covers, so a firmware
  * update keeps the settings. Erase/program need the HSI running (see tools/n32g43x.tcl). ---------- */
-#define SETTINGS_ADDR 0x0800F800u
+#define SETTINGS_ADDR SETTINGS_PAGE
 
 void hal_settings_load(void *buf, uint16_t n) { memcpy(buf, (const void *)SETTINGS_ADDR, n); }
 
@@ -281,3 +282,27 @@ void board_watchdog_init(void)
 }
 
 void board_watchdog_kick(void) { IWDG_ReloadKey(); }
+
+/* ---------- bootloader handshake (src/boot/bootctl.h) ---------- */
+#define SHARED ((volatile boot_shared_t *)BOOT_SHARED_ADDR)
+
+int board_has_bootloader(void) { return SCB->VTOR == APP_BASE; }
+
+void board_boot_confirm(void)
+{
+    if (!board_has_bootloader()) return;
+    SHARED->magic = BOOT_SHARED_MAGIC;
+    SHARED->request = 0;
+    SHARED->boots = 0;
+    SHARED->nboots = ~0u;
+}
+
+void hal_enter_bootloader(void)
+{
+    __disable_irq();
+    SHARED->magic = BOOT_SHARED_MAGIC;
+    SHARED->request = BOOT_REQ_UPDATE;
+    SHARED->boots = 0;
+    SHARED->nboots = ~0u;
+    NVIC_SystemReset(); /* if the chip ignores it, the watchdog resets it within ~1 s */
+}
